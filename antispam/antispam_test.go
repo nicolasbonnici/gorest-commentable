@@ -47,6 +47,21 @@ func TestProofOfWork_Rejections(t *testing.T) {
 	token := issueChallenge(secret, bits, now)
 	solution := solve(t, token, bits)
 
+	// The signature is random per nonce, so a fixed replacement char would
+	// leave the token unchanged whenever it already ends with that char.
+	flip := byte('0')
+	if token[len(token)-1] == '0' {
+		flip = '1'
+	}
+	tampered := token[:len(token)-1] + string(flip)
+
+	// Any fixed string meets 8 bits for 1 nonce in 256, so pick one that fails.
+	payload := token[:strings.LastIndex(token, ".")]
+	wrong := "x"
+	for meetsDifficulty(payload, wrong, bits) {
+		wrong += "x"
+	}
+
 	tests := []struct {
 		name     string
 		token    string
@@ -57,12 +72,12 @@ func TestProofOfWork_Rejections(t *testing.T) {
 		want     error
 	}{
 		{"malformed", "a.b.c", solution, now.Add(5 * time.Second), time.Minute, 0, ErrChallengeFormat},
-		{"bad signature", token[:len(token)-1] + "0", solution, now.Add(5 * time.Second), time.Minute, 0, ErrBadSignature},
+		{"bad signature", tampered, solution, now.Add(5 * time.Second), time.Minute, 0, ErrBadSignature},
 		{"wrong secret", issueChallenge([]byte("other"), bits, now), solution, now.Add(5 * time.Second), time.Minute, 0, ErrBadSignature},
 		{"expired", token, solution, now.Add(2 * time.Minute), time.Minute, 0, ErrExpired},
 		{"from the future", token, solution, now.Add(-10 * time.Second), time.Minute, 0, ErrExpired},
 		{"too fast", token, solution, now.Add(1 * time.Second), time.Minute, 5 * time.Second, ErrTooFast},
-		{"insufficient work", token, "definitely-not-a-solution", now.Add(5 * time.Second), time.Minute, 0, ErrInsufficientWork},
+		{"insufficient work", token, wrong, now.Add(5 * time.Second), time.Minute, 0, ErrInsufficientWork},
 	}
 
 	for _, tc := range tests {
