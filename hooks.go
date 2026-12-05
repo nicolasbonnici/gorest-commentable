@@ -41,12 +41,12 @@ func NewCommentHooks(db database.Database, config *Config, voter rbac.Voter) *Co
 
 func (h *CommentHooks) Create(c fiber.Ctx, dto CommentCreateDTO, model *Comment) error {
 	if !h.config.IsAllowedType(dto.Commentable) {
-		return fiber.NewError(400, "commentable type is not allowed")
+		return fiber.NewError(fiber.StatusBadRequest, "commentable type is not allowed")
 	}
 
 	user := auth.GetAuthenticatedUser(c)
 	if !h.config.AllowAnonymous && user == nil {
-		return fiber.NewError(401, "authentication required to comment")
+		return fiber.NewError(fiber.StatusUnauthorized, "authentication required to comment")
 	}
 
 	// Anti-spam enforcement applies only to anonymous submissions; authenticated
@@ -66,7 +66,7 @@ func (h *CommentHooks) Create(c fiber.Ctx, dto CommentCreateDTO, model *Comment)
 			}
 			// All other anti-spam failures collapse to one generic message so the
 			// specific layer that rejected the request is not disclosed.
-			return fiber.NewError(400, "anti-spam verification failed")
+			return fiber.NewError(fiber.StatusBadRequest, "anti-spam verification failed")
 		}
 	}
 
@@ -80,10 +80,10 @@ func (h *CommentHooks) Create(c fiber.Ctx, dto CommentCreateDTO, model *Comment)
 	// caller's, and validating the copy would miss a caller that supplied one
 	// and not the other.
 	if strings.TrimSpace(dto.CommentableId) == "" {
-		return fiber.NewError(400, "commentableId is required")
+		return fiber.NewError(fiber.StatusBadRequest, "commentableId is required")
 	}
 	if _, err := uuid.Parse(dto.CommentableId); err != nil {
-		return fiber.NewError(400, "commentableId must be a valid identifier")
+		return fiber.NewError(fiber.StatusBadRequest, "commentableId must be a valid identifier")
 	}
 
 	// parent_id is nullable, so an empty string is not the same as absent: it
@@ -94,17 +94,17 @@ func (h *CommentHooks) Create(c fiber.Ctx, dto CommentCreateDTO, model *Comment)
 		if parent == "" {
 			model.ParentId = nil
 		} else if _, err := uuid.Parse(parent); err != nil {
-			return fiber.NewError(400, "parentId must be a valid identifier")
+			return fiber.NewError(fiber.StatusBadRequest, "parentId must be a valid identifier")
 		}
 	}
 
 	content := strings.TrimSpace(dto.Content)
 	if content == "" {
-		return fiber.NewError(400, "content cannot be empty")
+		return fiber.NewError(fiber.StatusBadRequest, "content cannot be empty")
 	}
 
 	if len(content) > h.config.MaxContentLength {
-		return fiber.NewError(400, "content exceeds maximum length")
+		return fiber.NewError(fiber.StatusBadRequest, "content exceeds maximum length")
 	}
 
 	model.Content = html.EscapeString(content)
@@ -149,7 +149,7 @@ func (h *CommentHooks) Create(c fiber.Ctx, dto CommentCreateDTO, model *Comment)
 
 		ctx := auth.Context(c)
 		if err := h.voter.ValidateWrite(ctx, model); err != nil {
-			return fiber.NewError(403, fmt.Sprintf("insufficient permissions: %v", err))
+			return fiber.NewError(fiber.StatusForbidden, fmt.Sprintf("insufficient permissions: %v", err))
 		}
 
 		// Restore system fields
@@ -165,7 +165,7 @@ func (h *CommentHooks) Create(c fiber.Ctx, dto CommentCreateDTO, model *Comment)
 
 func (h *CommentHooks) Update(c fiber.Ctx, dto CommentUpdateDTO, model *Comment) error {
 	if dto.Content == nil && dto.Status == nil {
-		return fiber.NewError(400, "at least one field must be provided")
+		return fiber.NewError(fiber.StatusBadRequest, "at least one field must be provided")
 	}
 
 	id := c.Params("id")
@@ -173,7 +173,7 @@ func (h *CommentHooks) Update(c fiber.Ctx, dto CommentUpdateDTO, model *Comment)
 
 	existing, err := h.getComment(ctx, id)
 	if err != nil {
-		return fiber.NewError(404, "Comment not found")
+		return fiber.NewError(fiber.StatusNotFound, "Comment not found")
 	}
 
 	if err := h.checkOwnership(c, existing); err != nil {
@@ -209,7 +209,7 @@ func (h *CommentHooks) Update(c fiber.Ctx, dto CommentUpdateDTO, model *Comment)
 	updateItem.UserAgent = nil
 
 	if err := h.voter.ValidateWrite(ctx, &updateItem); err != nil {
-		return fiber.NewError(403, fmt.Sprintf("insufficient permissions: %v", err))
+		return fiber.NewError(fiber.StatusForbidden, fmt.Sprintf("insufficient permissions: %v", err))
 	}
 
 	return nil
@@ -221,30 +221,30 @@ func (h *CommentHooks) checkOwnership(c fiber.Ctx, existing *Comment) error {
 		if h.isModerator(c) {
 			return nil
 		}
-		return fiber.NewError(403, "Only moderators can edit anonymous comments")
+		return fiber.NewError(fiber.StatusForbidden, "Only moderators can edit anonymous comments")
 	}
 
 	// Authenticated comment - must be owner or moderator
 	user := auth.GetAuthenticatedUser(c)
 	if user == nil {
-		return fiber.NewError(403, "You must be authenticated to edit this comment")
+		return fiber.NewError(fiber.StatusForbidden, "You must be authenticated to edit this comment")
 	}
 
 	if *existing.UserId == user.UserID || h.isModerator(c) {
 		return nil
 	}
 
-	return fiber.NewError(403, "You can only edit your own comments")
+	return fiber.NewError(fiber.StatusForbidden, "You can only edit your own comments")
 }
 
 func (h *CommentHooks) validateAndSanitizeContent(content string) (string, error) {
 	trimmed := strings.TrimSpace(content)
 	if trimmed == "" {
-		return "", fiber.NewError(400, "content cannot be empty")
+		return "", fiber.NewError(fiber.StatusBadRequest, "content cannot be empty")
 	}
 
 	if len(trimmed) > h.config.MaxContentLength {
-		return "", fiber.NewError(400, "content exceeds maximum length")
+		return "", fiber.NewError(fiber.StatusBadRequest, "content exceeds maximum length")
 	}
 
 	return html.EscapeString(trimmed), nil
@@ -256,7 +256,7 @@ func (h *CommentHooks) validateStatus(status string) error {
 			return nil
 		}
 	}
-	return fiber.NewError(400, fmt.Sprintf("invalid status value (allowed: %v)", ValidStatuses))
+	return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("invalid status value (allowed: %v)", ValidStatuses))
 }
 
 func (h *CommentHooks) Delete(c fiber.Ctx, id any) error {
@@ -264,7 +264,7 @@ func (h *CommentHooks) Delete(c fiber.Ctx, id any) error {
 
 	existing, err := h.getComment(ctx, id)
 	if err != nil {
-		return fiber.NewError(404, "Comment not found")
+		return fiber.NewError(fiber.StatusNotFound, "Comment not found")
 	}
 
 	// Anonymous comment - only moderators can delete
@@ -272,20 +272,20 @@ func (h *CommentHooks) Delete(c fiber.Ctx, id any) error {
 		if h.isModerator(c) {
 			return nil
 		}
-		return fiber.NewError(403, "Only moderators can delete anonymous comments")
+		return fiber.NewError(fiber.StatusForbidden, "Only moderators can delete anonymous comments")
 	}
 
 	// Authenticated comment - must be owner or moderator
 	user := auth.GetAuthenticatedUser(c)
 	if user == nil {
-		return fiber.NewError(403, "You must be authenticated to delete this comment")
+		return fiber.NewError(fiber.StatusForbidden, "You must be authenticated to delete this comment")
 	}
 
 	if *existing.UserId == user.UserID || h.isModerator(c) {
 		return nil
 	}
 
-	return fiber.NewError(403, "You can only delete your own comments")
+	return fiber.NewError(fiber.StatusForbidden, "You can only delete your own comments")
 }
 
 func (h *CommentHooks) GetByID(c fiber.Ctx, id any) error {
@@ -293,11 +293,11 @@ func (h *CommentHooks) GetByID(c fiber.Ctx, id any) error {
 
 	comment, err := h.getComment(ctx, id)
 	if err != nil {
-		return fiber.NewError(404, "Comment not found")
+		return fiber.NewError(fiber.StatusNotFound, "Comment not found")
 	}
 
 	if comment.Status == StatusAwaiting && !h.isModerator(c) {
-		return fiber.NewError(404, "Comment not found")
+		return fiber.NewError(fiber.StatusNotFound, "Comment not found")
 	}
 
 	return nil

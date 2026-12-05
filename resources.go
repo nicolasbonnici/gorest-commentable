@@ -1,6 +1,7 @@
 package commentable
 
 import (
+	gorestrouter "github.com/nicolasbonnici/gorest/router"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -20,7 +21,7 @@ type CommentResource struct {
 	config    *Config
 }
 
-func RegisterCommentRoutes(router fiber.Router, db database.Database, config *Config) {
+func RegisterCommentRoutes(r fiber.Router, db database.Database, config *Config) {
 	rbacConfig := rbac.Config{
 		DefaultPolicy: rbac.DenyAll,
 		SuperuserRole: "admin",
@@ -79,13 +80,24 @@ func RegisterCommentRoutes(router fiber.Router, db database.Database, config *Co
 		config:    config,
 	}
 
-	router.Get("/comments", res.GetAll)
-	router.Get("/comments/thread", res.GetThread)
-	router.Get("/comments/challenge", res.Challenge)
-	router.Get("/comments/:id", res.GetByID)
-	router.Post("/comments", res.Create)
-	router.Put("/comments/:id", res.Update)
-	router.Delete("/comments/:id", res.Delete)
+	read := rbac.ReadChain(config.chains())
+	write := rbac.WriteChain(db, config.chains())
+
+	// Posting is public when anonymous comments are allowed (the manifest
+	// declares it so, and the create hook applies anti-spam); otherwise it
+	// needs an authenticated caller like any other write.
+	create := write
+	if config.AllowAnonymous {
+		create = read
+	}
+
+	gorestrouter.Mount(r.Get, "/comments", read, res.GetAll)
+	gorestrouter.Mount(r.Get, "/comments/thread", read, res.GetThread)
+	gorestrouter.Mount(r.Get, "/comments/challenge", read, res.Challenge)
+	gorestrouter.Mount(r.Get, "/comments/:id", read, res.GetByID)
+	gorestrouter.Mount(r.Post, "/comments", create, res.Create)
+	gorestrouter.Mount(r.Put, "/comments/:id", write, res.Update)
+	gorestrouter.Mount(r.Delete, "/comments/:id", write, res.Delete)
 }
 
 func (r *CommentResource) Create(c fiber.Ctx) error {
@@ -118,10 +130,10 @@ func (r *CommentResource) GetThread(c fiber.Ctx) error {
 	commentableType := c.Query("commentable")
 	commentableID := c.Query("commentableId")
 	if commentableType == "" || commentableID == "" {
-		return fiber.NewError(400, "commentable and commentableId are required")
+		return fiber.NewError(fiber.StatusBadRequest, "commentable and commentableId are required")
 	}
 	if !r.config.IsAllowedType(commentableType) {
-		return fiber.NewError(400, "commentable type is not allowed")
+		return fiber.NewError(fiber.StatusBadRequest, "commentable type is not allowed")
 	}
 
 	roots, err := fetchThread(
@@ -133,7 +145,7 @@ func (r *CommentResource) GetThread(c fiber.Ctx) error {
 		r.hooks.statusConditions(c),
 	)
 	if err != nil {
-		return fiber.NewError(500, "failed to fetch comment thread")
+		return fiber.NewError(fiber.StatusInternalServerError, "failed to fetch comment thread")
 	}
 
 	return c.JSON(fiber.Map{"data": roots})
