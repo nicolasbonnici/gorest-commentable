@@ -3,6 +3,8 @@ package commentable
 import (
 	"errors"
 	"fmt"
+	"github.com/gofiber/fiber/v3"
+	"github.com/nicolasbonnici/gorest/rbac"
 
 	"github.com/nicolasbonnici/gorest/database"
 
@@ -10,22 +12,31 @@ import (
 )
 
 type Config struct {
-	Database           database.Database
-	AllowedTypes       []string `json:"allowed_types" yaml:"allowed_types"`
-	MaxContentLength   int      `json:"max_content_length" yaml:"max_content_length"`
-	PaginationLimit    int      `json:"pagination_limit" yaml:"pagination_limit"`
-	MaxPaginationLimit int      `json:"max_pagination_limit" yaml:"max_pagination_limit"`
-	EnableNesting      bool     `json:"enable_nesting" yaml:"enable_nesting"`
-	MaxNestingDepth    int      `json:"max_nesting_depth" yaml:"max_nesting_depth"`
-	DefaultStatus      string   `json:"default_status" yaml:"default_status"`
-	AllowAnonymous     bool     `json:"allow_anonymous" yaml:"allow_anonymous"`
+	Database           database.Database `json:"-" yaml:"-"`
+	AllowedTypes       []string          `json:"allowed_types" yaml:"allowed_types"`
+	MaxContentLength   int               `json:"max_content_length" yaml:"max_content_length"`
+	PaginationLimit    int               `json:"pagination_limit" yaml:"pagination_limit"`
+	MaxPaginationLimit int               `json:"max_pagination_limit" yaml:"max_pagination_limit"`
+	EnableNesting      bool              `json:"enable_nesting" yaml:"enable_nesting"`
+	MaxNestingDepth    int               `json:"max_nesting_depth" yaml:"max_nesting_depth"`
+	DefaultStatus      string            `json:"default_status" yaml:"default_status"`
+	AllowAnonymous     bool              `json:"allow_anonymous" yaml:"allow_anonymous"`
 	// AntiSpam configures anti-automation defenses for anonymous comments. It is
 	// disabled by default, preserving existing behavior until opted in.
 	AntiSpam antispam.Config `json:"antispam" yaml:"antispam"`
+
+	// AuthMiddleware comes from the host's auth config, not from YAML.
+	AuthMiddleware fiber.Handler `json:"-" yaml:"-"`
 }
 
 func DefaultConfig() Config {
-	return Config{
+	var c Config
+	c.SetDefaults()
+	return c
+}
+
+func (c *Config) SetDefaults() {
+	*c = Config{
 		AllowedTypes:       []string{"post"},
 		MaxContentLength:   10000,
 		PaginationLimit:    20,
@@ -92,4 +103,11 @@ func (c *Config) IsAllowedType(commentableType string) bool {
 		}
 	}
 	return false
+}
+
+// chains guards edits and deletions with an authenticated caller; the hooks
+// then decide between owner and moderator. Roles stay out of the chain because
+// an owner needs no role to edit their own comment.
+func (c *Config) chains() rbac.ChainConfig {
+	return rbac.ChainConfig{AuthMiddleware: c.AuthMiddleware}
 }
